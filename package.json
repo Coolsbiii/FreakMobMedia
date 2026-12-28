@@ -1,0 +1,10 @@
+{
+  "name": "freakmobmedia",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FreakMob Media clone — every Mandy Muse scene, full length, free",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
