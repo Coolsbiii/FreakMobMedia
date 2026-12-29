@@ -19,9 +19,9 @@ MAX_SCENES = 900
 MAX_MODEL_PAGES = 10
 H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.S | re.I)
 TITLE_RE = re.compile(r"<title>(.*?)\s*-\s*FreakMob Media", re.S | re.I)
-MODEL_LINK_RE = re.compile(r'href="https://freakmobmedia\.com/models/([a-z0-9-]+)"')
+MODEL_LINK_RE = re.compile(r'href="(?:https://freakmobmedia\.com)?/models/([a-z0-9-]+)"')
 MODEL_CARD_RE = re.compile(
-    r'href="https://freakmobmedia\.com/models/([a-z0-9-]+)"[^>]*>(.{0,600}?)</a>', re.S)
+    r'href="(?:https://freakmobmedia\.com)?/models/([a-z0-9-]+)"[^>]*>(.{0,600}?)</a>', re.S)
 ART_RE = re.compile(r'property="og:image"[^>]+content="([^"]+)"')
 TAG_RE = re.compile(r"<[^>]+>")
 SCENE_PATH = "/videos/"
