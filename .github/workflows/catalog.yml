@@ -9,7 +9,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "23 4 * * 1"
-
 permissions:
   contents: write
 
@@ -28,6 +27,12 @@ jobs:
           python-version: "3.12"
       - name: Build data
         run: python3 tools/run_all.py
+      - name: Smoke the server
+        run: |
+          node --check server.js
+          timeout 5 node server.js > server.log 2>&1 || true
+          cat server.log
+          grep -q "listening" server.log
       - name: Commit data
         run: |
           git config user.name "catalog-bot"
