@@ -18,8 +18,22 @@ def scrape_all():
         module = importlib.import_module(f"hosts.{name}")
         try:
             found = module.scrape()
-            notes[name] = {"items": len(found)}
+            found = _finish(module, found)
+            notes[name] = {"items": len(found), "with_embed": sum(1 for e in found if e.get("embed"))}
             entries.extend(found)
         except Exception as err:  # noqa: BLE001 - the room failing is not the bench failing
             notes[name] = {"items": 0, "error": str(err)}
     return entries, notes
+
+
+def _finish(module, found):
+    """Hosts that resolve their player per watch page fill in embed/title here."""
+    if not hasattr(module, "embed_for"):
+        return found
+    for entry in found:
+        embed = module.embed_for(entry)
+        entry["embed"] = embed or entry["page"]
+        entry["direct"] = bool(embed)
+        if not entry.get("title") and hasattr(module, "page_title"):
+            entry["title"] = module.page_title(entry)
+    return found

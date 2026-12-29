@@ -44,6 +44,7 @@ def main():
     generated = _now()
     catalog_rows, catalog_notes = catalog.scrape()
     sources, host_notes = scrape_all()
+    _fill_model_names(catalog_rows, sources)
     scenes = match.build(catalog_rows, sources)
     lines, models = _scene_lines(scenes), _model_lines(scenes)
     _write_text("scenes.txt", "\n".join(lines) + "\n")
@@ -62,6 +63,21 @@ def main():
     }
     _write("status.json", status)
     print(json.dumps(status, indent=2))
+
+
+def _fill_model_names(catalog_rows, sources):
+    """Host cards print 'Performer - Title'; use that to give every model slug a
+    properly-cased name (the studio's model index is client-rendered)."""
+    names = {}
+    for src in sources:
+        lead = (src.get("title") or "").split(" - ")[0].strip()
+        if 2 <= len(lead) <= 40 and " " in lead:
+            names.setdefault(util.slugify(lead), lead)
+    for row in catalog_rows:
+        row["modelNames"] = [
+            names.get(slug) or (name if name and name != slug else slug.replace("-", " ").title())
+            for slug, name in zip(row.get("models", []), row.get("modelNames", []) or row.get("models", []))
+        ]
 
 
 def _scene_lines(scenes):
