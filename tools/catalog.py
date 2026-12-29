@@ -28,7 +28,7 @@ def scrape():
         rows = _scene_rows()
     except Exception as err:  # noqa: BLE001 - reported in notes, never crashes the run
         return [], {"error": str(err)}
-    pages = util.pool_map_safe(_scene_page, rows, workers=8)
+    pages = util.pool_map_safe(lambda row: _scene_page(row["url"]), rows, workers=8)
     scenes, failed = [], 0
     for row, page in zip(rows, pages):
         if not isinstance(page, dict) or "error" in page:
