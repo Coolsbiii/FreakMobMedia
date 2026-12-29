@@ -36,8 +36,14 @@ HOST_SOURCES = {
     "pornozmo.com": ("pz", lambda page, embed: _grab(r"/embed/(\d+)", embed) or _grab(r"/(\d+)", embed)),
     "topvid.tv": ("tv", lambda page, embed: page.rstrip("/").rsplit("/", 1)[-1]),
     "hooporn.com": ("hp", lambda page, embed: page.rstrip("/").rsplit("/", 1)[-1]),
+    "ehporn.com": ("eh", lambda page, embed: page.rstrip("/").rsplit("/", 1)[-1]),
+    "pornmedium.com": ("pm", lambda page, embed: page.rstrip("/").rsplit("/", 1)[-1]),
 }
 MAX_SCENES = 1200
+# A compilation is a clip reel, not a scene — Olivia's rule is scenes only.
+COMPILATION_RE = re.compile(
+    r"compilation|compilations|\bbest of\b|\bvol\.?\s*\d|\bvolume\s*\d|\b\d+\s*hours?\b|"
+    r"\bcollection\b|anthology|mega ?pack|\bscenes? pack\b", re.I)
 
 
 def main():
@@ -45,7 +51,9 @@ def main():
     catalog_rows, catalog_notes = catalog.scrape()
     sources, host_notes = scrape_all()
     _fill_model_names(catalog_rows, sources)
+    catalog_rows = [row for row in catalog_rows if not COMPILATION_RE.search(row.get("title", ""))]
     scenes = match.build(catalog_rows, sources)
+    scenes = [scene for scene in scenes if not COMPILATION_RE.search(scene["title"])]
     lines, models = _scene_lines(scenes), _model_lines(scenes)
     _write_text("scenes.txt", "\n".join(lines) + "\n")
     _write_text("models.txt", "\n".join(models) + "\n")

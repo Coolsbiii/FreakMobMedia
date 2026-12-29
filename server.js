@@ -5,9 +5,14 @@
 // server-side (tokens/referers) and proxies the bytes with Range support.
 
 const http = require('node:http');
+const dns = require('node:dns');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
+
+// Cloud Run resolves AAAA first; Eporner's CDN hangs on IPv6 from Google
+// egress, so prefer IPv4 for every upstream fetch.
+dns.setDefaultResultOrder('ipv4first');
 
 const PORT = Number(process.env.PORT) || 8080; // Cloud Run / FreeMilk inject $PORT
 const HOST = '0.0.0.0';
@@ -115,6 +120,20 @@ const SOURCES = {
     embed: () => null,
     thumb: () => '',
   },
+  // FreakMob back-catalogue hosts found for the studio archive: EHPorn plays
+  // through an fh.video iframe, PornMedium serves its own mp4.
+  eh: {
+    key: 'eh', name: 'EHPorn', rank: 10, referer: 'https://www.ehporn.com/',
+    page: (id) => `https://www.ehporn.com/video/${id}`,
+    embed: () => null, // iframe read off the page at play time
+    thumb: () => '',
+  },
+  pm: {
+    key: 'pm', name: 'PornMedium', rank: 11, referer: 'https://pornmedium.com/',
+    page: (id) => `https://pornmedium.com/video/${id}`,
+    embed: () => null,
+    thumb: () => '',
+  },
 };
 
 // Keyword rules for the cloned category grid. Order matters only for display.
@@ -197,12 +216,42 @@ function cleanTitle(raw) {
   return t.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bBbc\b/g, 'BBC').replace(/\bDp\b/g, 'DP').replace(/\bPov\b/g, 'POV').replace(/\bVr\b/g, 'VR').replace(/\b4k\b/gi, '4K');
 }
 
+// Olivia's rule: no compilations, no multi-scene DVDs/volumes/best-ofs in the
+// catalogue — a scene is one scene. Anything that reads like a bundled release
+// is dropped at the boundary.
+const COMPILATION_RE = /compilation|\bcomp\b|best of|\bvol\.?\s*\d|\bvolume\b|collection|full movie|\bmovie\b|\bhours?\b|anthology|mashup|\bmix\b|#\s*\d+|scene\s*\d|tales\s*\d|\bcast\b|\bseries\b|\bpart\s*\d/i;
+
+// Words that carry no identity between two titles of the same performer.
+const TITLE_STOP = new Set([
+  'mandy', 'muse', 'the', 'and', 'with', 'for', 'her', 'his', 'she', 'him', 'xxx',
+  'hd', '4k', 'uhd', '1080p', '720p', 'video', 'porn', 'that', 'this', 'from', 'into',
+  'her', 'hot', 'new', 'full', 'scene', 'mp4', 'com',
+]);
+
+function titleTokens(title) {
+  return new Set(
+    String(title).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !TITLE_STOP.has(w))
+  );
+}
+
+// Jaccard overlap on title tokens: catches the same scene reworded by another
+// host ("One Tasty Booty in HD" vs "One Tasty Booty 4K").
+function tokenOverlap(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter += 1;
+  return inter / (a.size + b.size - inter);
+}
+
 function normalizeKey(title) {
-  return String(title).toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return String(title)
+    .toLowerCase()
+    .replace(/\b(4k|uhd|hd|1080p|720p|480p|60fps|remastered|digitally|full|movie|xxx|scene)\b/g, '')
+    .replace(/[^a-z0-9]+/g, '');
 }
 
 function buildCatalogue() {
-  const seen = new Map(); // normalized title -> scene (best source wins)
+  const candidates = [];
   let loaded = 0;
   for (const { file, lead } of CATALOGUE_FILES) {
     let raw;
@@ -213,41 +262,61 @@ function buildCatalogue() {
       continue;
     }
     loaded += 1;
-    _readCatalogue(raw, lead, seen);
+    _readCatalogue(raw, lead, candidates);
   }
   if (!loaded) return { scenes: [], bySlug: new Map(), categories: [], models: [] };
-  const scenes = _finishCatalogue(seen);
+  // Best-ranked source first, longest cut first inside a rank: the keeper of a
+  // duplicate pair is always the better copy.
+  candidates.sort((a, b) => a._rank - b._rank || b.dur - a.dur);
+  const kept = [];
+  for (const cand of candidates) {
+    const dup = kept.some(
+      (k) =>
+        k._key === cand._key ||
+        (Math.abs(k.dur - cand.dur) <= 3 && tokenOverlap(k._tokens, cand._tokens) >= 0.55)
+    );
+    if (!dup) kept.push(cand);
+  }
+  const scenes = _finishCatalogue(kept);
   return scenes;
 }
 
-function _readCatalogue(raw, lead, seen) {
+function _readCatalogue(raw, lead, candidates) {
   for (const line of raw.split(/\r?\n/).slice(0, 5000)) {
     if (!line.trim() || line.startsWith('#')) continue;
-    const [src, id, durText, ...rest] = line.split('|');
+    const parts = line.split('|');
+    const [src, id, durText] = parts;
     const source = SOURCES[src];
-    const titleRaw = rest.join('|').trim();
+    // PornTrex rows carry their canonical slug as a 4th field:
+    // `pt|id|MM:SS|slug|Title`
+    let slugHint = '';
+    let titleRaw;
+    if (parts.length >= 5 && src === 'pt') {
+      slugHint = parts[3].trim();
+      titleRaw = parts.slice(4).join('|').trim();
+    } else {
+      titleRaw = parts.slice(3).join('|').trim();
+    }
     if (!source || src === 'hq' || !id || !durText || !titleRaw) continue;
+    if (COMPILATION_RE.test(titleRaw)) continue; // no compilations
     const dur = parseDuration(durText);
     if (dur < MIN_SECONDS) continue; // full length only
     const fid = source.key === 'ep' ? (EP_FIDS.get(id) || '') : '';
     const title = cleanTitle(titleRaw);
     const key = normalizeKey(title);
     if (!key) continue;
-    const existing = seen.get(key);
-    if (existing) {
-      // Keep the better-ranked source; if same source keep the longer copy.
-      if (source.rank > existing._rank && dur <= existing.dur) continue;
-      if (source.rank === existing._rank && dur <= existing.dur) continue;
-    }
     const cats = [];
     for (const [name, re] of CATEGORY_RULES) if (re.test(titleRaw)) cats.push(name);
-    if (!cats.includes('freakmob')) cats.push('freakmob'); // every scene here is the studio's
+    if (!cats.includes('freakmob')) cats.push('freakmob'); // lead catalogue is the studio's star
     const lowerTitle = titleRaw.toLowerCase();
-    const scene = {
+    const pageSlug = slugHint || slugify(titleRaw);
+    candidates.push({
       id,
       src: source.key,
       sourceName: source.name,
       _rank: source.rank,
+      _key: key,
+      _tokens: titleTokens(title),
       title,
       dur,
       cat: cats,
@@ -256,17 +325,16 @@ function _readCatalogue(raw, lead, seen) {
         MODELS_KNOWN.filter((name) => name !== lead && lowerTitle.includes(name.toLowerCase()))
           .map((name) => ({ slug: slugify(name), name }))
       ),
-      pageSlug: slugify(titleRaw),
+      pageSlug,
       thumb: source.thumb(id, fid),
-      page: source.page(id, slugify(titleRaw)),
+      page: source.page(id, pageSlug),
       embed: source.embed ? source.embed(id) : null,
-    };
-    seen.set(key, scene);
+    });
   }
 }
 
-function _finishCatalogue(seen) {
-  const scenes = [...seen.values()];
+function _finishCatalogue(kept) {
+  const scenes = kept.slice();
   scenes.sort((a, b) => b.dur - a.dur);
   const bySlug = new Map();
   const used = new Set();
@@ -280,6 +348,8 @@ function _finishCatalogue(seen) {
     s.durText = formatDur(s.dur);
     if (!s.models.length) s.models = [{ slug: 'freakmob', name: 'FreakMob Media' }];
     delete s._rank;
+    delete s._key;
+    delete s._tokens;
     bySlug.set(slug, s);
   }
   const counts = new Map();
@@ -418,9 +488,29 @@ async function resolveScene(scene) {
       const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
       const m = html.match(/<iframe[^>]+src="([^"]+)"/i);
       if (m) embed = absolutise(m[1]);
+    } else if (scene.src === 'eh') {
+      // EHPorn embeds FapHouse's fh.video player
+      const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
+      const m = html.match(/<iframe[^>]+src="([^"]*fh\.video\/embed[^"]*)"/i);
+      if (m) embed = absolutise(m[1]);
+    } else if (scene.src === 'pm') {
+      // PornMedium serves its own mp4 straight off the watch page
+      const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
+      const m = html.match(/<video[^>]+src="([^"]+)"/i);
+      if (m) url = absolutise(m[1]);
     } else {
       const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
       url = scene.src === 'ep' ? extractEpornerDload(html, scene.id) : extractKvsVideo(html);
+      if (!url && scene.src !== 'ep' && scene.embed) {
+        // KVS watch pages sometimes serve the site shell to non-browser
+        // clients; the embed page carries the same flashvars and is lighter.
+        try {
+          const embedHtml = await fetchText(scene.embed, source.referer);
+          url = extractKvsVideo(embedHtml);
+        } catch (err2) {
+          console.error(`[resolve-embed] ${scene.slug}: ${err2.message}`);
+        }
+      }
     }
   } catch (err) {
     console.error(`[resolve] ${scene.slug} (${scene.src}): ${err.message}`);
@@ -477,6 +567,17 @@ async function diagnose(scene) {
     let url = null;
     if (scene.src === 'ep') url = extractEpornerDload(html, scene.id);
     else if (scene.src !== 'hq') url = extractKvsVideo(html);
+    if (!url && scene.src !== 'ep' && scene.embed) {
+      try {
+        const eh = await fetch(source.embed(scene.id), { headers: baseHeaders(source.referer), redirect: 'follow', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        const eth = await eh.text();
+        out.embedStatus = eh.status;
+        out.embedLen = eth.length;
+        url = extractKvsVideo(eth);
+      } catch (err2) {
+        out.embedError = err2 && err2.message ? err2.message : String(err2);
+      }
+    }
     out.extracted = url;
     if (url) {
       const trace = [];

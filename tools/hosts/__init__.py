@@ -8,7 +8,7 @@ A source entry is {host, title, dur, page, embed, direct}:
 import importlib
 
 MODULES = ("topvid", "hooporn", "porntrex", "baddiesonly", "whoreshub",
-           "pornozmo", "fpo", "pornapes")
+           "pornozmo", "fpo", "pornapes", "ehporn", "pornmedium")
 
 
 def scrape_all():
