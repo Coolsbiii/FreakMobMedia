@@ -37,12 +37,22 @@ def _best_match(src, catalog, tokens):
     best, best_score = None, 0.0
     src_tokens = set(util.title_tokens(src.get("title", "")))
     for scene in catalog:
-        score = util.similarity(src_tokens, tokens[scene["slug"]])
+        score = _score(src_tokens, tokens[scene["slug"]])
         if not _confirmed(score, src.get("dur", 0), scene.get("dur", 0)):
             continue
         if score > best_score:
             best, best_score = scene, score
     return best
+
+
+def _score(a, b):
+    """Jaccard, or containment (discounted) when a host retitles with extra words."""
+    inter = len(a & b)
+    if not inter:
+        return 0.0
+    jaccard = inter / len(a | b)
+    contain = (inter / min(len(a), len(b))) * 0.9
+    return max(jaccard, contain)
 
 
 def _confirmed(score, src_dur, scene_dur):

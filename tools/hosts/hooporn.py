@@ -22,6 +22,12 @@ def scrape():
             "embed": embed or url,
             "direct": bool(embed),
         })
+    if not out:
+        # nothing parsed: hand back what the page actually looked like, so the
+        # run's status.json tells us whether it was a block page or markup drift
+        html = net.fetch(BASE)
+        raise RuntimeError(f"0 cards; len={len(html)} matches={len(WATCH_RE.findall(html))} "
+                           f"head={html[:180]!r}")
     return out
 
 
