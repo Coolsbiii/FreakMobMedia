@@ -54,6 +54,10 @@
     return url ? 'background-image:url(&quot;' + esc(url) + '&quot;)' : '';
   }
 
+  function modelLine(s) {
+    return (s.models || []).map(function (m) { return m.name; }).join(', ');
+  }
+
   function cardHTML(s) {
     return '<article class="card">' +
       '<a class="thumb-wrap" href="/videos/' + encodeURIComponent(s.slug) + '" data-link aria-label="' + esc(s.title) + '">' +
@@ -65,7 +69,7 @@
       '<div class="scene-info">' +
         '<div class="si-text">' +
           '<a class="si-title" href="/videos/' + encodeURIComponent(s.slug) + '" data-link title="' + esc(s.title) + '">' + esc(s.title) + '</a>' +
-          '<span class="si-models">Mandy Muse' + (s.studio === 'FreakMob Media' ? ', FREAKMOB' : '') + '</span>' +
+          '<span class="si-models">' + esc(modelLine(s) || s.studio) + '</span>' +
         '</div>' +
         '<a class="price-pill" href="/videos/' + encodeURIComponent(s.slug) + '" data-link title="Play free full length">' +
           '<span class="pp-main">' + ICONS.play + '<span>FREE</span></span>' +
@@ -139,8 +143,8 @@
             '<span>' + ICONS.thumb + '100% FREE</span>' +
           '</div>' +
           '<div class="hero-model">' +
-            '<span class="avatar">' + initials('Mandy Muse') + '</span>' +
-            '<a class="name" href="/models/mandy-muse" data-link>Mandy Muse</a>' +
+            '<span class="avatar">' + initials(modelLine(hero) || 'FM') + '</span>' +
+            '<span class="name">' + esc(modelLine(hero) || hero.studio) + '</span>' +
           '</div>' +
           '<a class="btn-access" href="/videos/' + encodeURIComponent(hero.slug) + '" data-link>GET ACCESS »</a>' +
         '</div>' +
@@ -293,8 +297,10 @@
       '<h3 class="brandline">FREAKMOB MEDIA</h3>' +
       '<h4 class="starring">STARRING</h4>' +
       '<div class="star-row">' +
-        '<span class="avatar" style="' + bgStyle(scene.thumb) + '">' + (scene.thumb ? '' : initials('Mandy Muse')) + '</span>' +
-        '<a class="star-name" href="/models/mandy-muse" data-link>Mandy Muse</a>' +
+        (scene.models || []).map(function (m) {
+          return '<span class="avatar" style="' + bgStyle(scene.thumb) + '">' + (scene.thumb ? '' : initials(m.name)) + '</span>' +
+            '<a class="star-name" href="/models/' + encodeURIComponent(m.slug) + '" data-link>' + esc(m.name) + '</a>';
+        }).join('') +
       '</div>' +
       '<div class="watch-actions"><button class="btn-red-wide" id="play-btn">▶ WATCH FULL SCENE FREE</button></div>' +
       '<div class="joinbar"><span>JOIN <span class="red">FREAKMOB</span> MEDIA NOW!</span></div>' +
@@ -415,48 +421,25 @@
   function modelView(slug) {
     var model = state.models.filter(function (m) { return m.slug === slug; })[0];
     if (!model) return videosView();
-    if (!model.lead) {
-      state.query = model.name;
-      var html = '<div class="container section">' +
-        '<div class="model-hero">' +
-          '<div class="model-portrait"><span class="initials">' + esc(initials(model.name)) + '</span></div>' +
-          '<div>' +
-            '<div class="model-eyebrow"><span class="red">FREAKMOB</span> MODEL</div>' +
-            '<h1 class="model-name-h1">' + esc(model.name) + '</h1>' +
-            '<p class="model-stats">' + esc(model.count) + ' FULL-LENGTH SCENES WITH MANDY MUSE</p>' +
-            '<p class="model-bio">Every scene ' + esc(model.name) + ' shot with Mandy Muse — full length, free.</p>' +
-          '</div>' +
-        '</div>' +
-        heading('Latest', 'Videos', 'MANDY MUSE SCENES') +
-        gridHTML(sortList(state.all.filter(function (s) { return s.title.toLowerCase().indexOf(model.name.toLowerCase()) !== -1; }))) +
-      '</div>';
-      return html;
-    }
-    var leadThumb = (state.all.filter(function (s) { return s.thumb; })[0] || {}).thumb || '';
-    var list = sortList(state.all);
+    var name = model.name.toLowerCase();
+    var list = sortList(state.all.filter(function (s) {
+      return s.title.toLowerCase().indexOf(name) !== -1 || (s.models || []).some(function (m) { return m.slug === model.slug; });
+    }));
     var per = 24;
     var page = Math.min(Math.max(1, state.page), Math.max(1, Math.ceil(list.length / per)));
     var slice = list.slice((page - 1) * per, page * per);
-    var pills = state.cats.slice(0, 12).map(function (c) {
-      return '<a class="pill" href="/categories/' + encodeURIComponent(c.key) + '" data-link>' + esc(c.label) + '</a>';
-    }).join('');
     return '<div class="container">' +
       '<div class="model-hero">' +
-        '<div>' +
-          '<div class="model-portrait" style="' + bgStyle(leadThumb) + '">' + (leadThumb ? '' : '<span class="initials">' + esc(initials('Mandy Muse')) + '</span>') + '</div>' +
-          '<div class="model-btns"><button type="button">FAVORITE ♥+</button><button type="button" id="share-btn">SHARE</button></div>' +
-        '</div>' +
+        '<div class="model-portrait"><span class="initials">' + esc(initials(model.name)) + '</span></div>' +
         '<div>' +
           '<div class="model-eyebrow"><span class="red">FREAKMOB</span> MODEL</div>' +
-          '<h1 class="model-name-h1">MANDY MUSE</h1>' +
-          '<p class="model-stats">' + esc(model.count) + ' FULL-LENGTH VIDEOS · 30:00+ · FREE</p>' +
-          '<div class="model-eyebrow" style="font-size:16px">CATEGORIES</div>' +
-          '<div class="pill-row">' + pills + '</div>' +
-          '<p class="model-bio">Mandy Muse — FreakMob Media\'s top model. Latina brunette, 5\'3", all natural, all anal, all the time. This page carries every full-length scene she ever shot across Evil Angel, Kink, TeamSkeet, Brazzers, Bangbros, Reality Kings, Naughty America and FreakMob Media — complete scenes only, 30 minutes and up, free.</p>' +
+          '<h1 class="model-name-h1">' + esc(model.name) + '</h1>' +
+          '<p class="model-stats">' + esc(list.length) + ' FULL-LENGTH VIDEOS · 30:00+ · FREE</p>' +
+          '<p class="model-bio">Every full-length FreakMob Media scene featuring ' + esc(model.name) + ' the archive can source free — complete scenes only, 30 minutes and up.</p>' +
         '</div>' +
       '</div>' +
       '<section class="section">' +
-        heading('Latest', 'Videos', 'MANDY MUSE SCENES') +
+        heading('Latest', 'Videos', esc(model.name).toUpperCase() + ' SCENES') +
         gridHTML(slice) +
         paginationHTML(list.length, page, per) +
       '</section>' +
@@ -508,7 +491,7 @@
     var share = $('#share-btn');
     if (share) {
       share.addEventListener('click', function () {
-        if (navigator.share) navigator.share({ title: 'Mandy Muse — FreakMob', url: location.href }).catch(function () {});
+        if (navigator.share) navigator.share({ title: 'FreakMob Media — full length, free', url: location.href }).catch(function () {});
         if (navigator.clipboard) navigator.clipboard.writeText(location.href).catch(function () {});
       });
     }

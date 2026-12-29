@@ -1,9 +1,8 @@
-# FreakMob Media — Mandy Muse (full-length, free)
+# FreakMob Media — every scene, full length, free
 
-A clone of [freakmobmedia.com](https://freakmobmedia.com) — layout, colours, type, logo and wordmark copied whole — rebuilt as a
-Mandy Muse fan site. Every scene in the catalogue is **full length (30:00 or longer)** and plays free; the page count comes
-from Data18's Mandy Muse filmography (225 scenes, top studio Evil Angel at 28, Kink 23, TeamSkeet 18, Bangbros 16, Brazzers 16)
-and the free hosts that carry those scenes complete.
+A clone of [freakmobmedia.com](https://freakmobmedia.com) — layout, colours, type, logo, wordmark and
+footer copied whole — rebuilt as an archive of the studio's own catalogue. Every scene on the site is
+**full length (30:00 or longer)** and plays **free** from the free host that carries it.
 
 ## Run
 
@@ -16,27 +15,47 @@ docker build -t freakmob . && docker run -p 8080:8080 freakmob
 
 FreeMilk: Run / Publish builds the Dockerfile.
 
-## How it works
+## How the catalogue is built
 
-- `data/scenes.txt` — one line per source video: `source|id|duration|title`. Sources: `ep` Eporner, `pt` PornTrex,
-  `tx` TXXX, `fpo` FPO.XXX, `bd` BaddiesOnly, `hq` HQPorner. On boot `server.js` drops anything under 30:00,
-  dedupes by title (best source wins), builds slugs, categories by keyword, and the model list.
-- `public/` — the FreakMob clone: red promo strip, black 70px header with logo + Oswald/Poppins/Raleway type,
-  featured hero, featured-scenes slider block, 4-column card grid with the grey `$20`-style pill turned into a
-  `FREE ▾` pill, black JOIN banner, top models, category tiles, perks panel (`assets/member-perks-bg.png`) and
-  footer (`assets/footer-bg.png`), plus an 18+ gate.
-- `assets/` — logo, round footer badge, perks/footer backgrounds and play button pulled from FreakMob Media's own CDN.
-- `/api/stream/<slug>` — resolves the source page server-side (Eporner `/dload/` links, KVS `flashvars` mp4s),
-  follows the tube's 302 to the signed CDN URL with the right Referer, and proxies the bytes with HTTP Range.
-  If the proxy fails the player automatically swaps to the source's embed player (`/api/embed/<slug>`).
+`tools/run_all.py` runs in GitHub Actions (`.github/workflows/catalog.yml`) on push, weekly, and by
+hand. It writes `data/` and commits it back:
 
-## Routes
+1. **Catalog** (`tools/catalog.py`) — reads freakmobmedia.com's sitemap and every `/videos/<slug>`
+   page: title, runtime, starring models, art, release date.
+2. **Sources** (`tools/hosts/*.py`) — walks each free host's FreakMob listing for watch pages,
+   player embeds and the runtime the host prints: topvid.tv, hooporn.com, pornozmo.com, fpo.xxx,
+   porntrex.com, baddiesonly.tv, whoreshub.com, pornapes.com.
+3. **Match** (`tools/match.py`) — joins the two on title tokens plus runtime (a runtime within 5 s
+   confirms a weaker title), keeps only scenes whose studio runtime is at least 30 minutes, dedupes
+   sources per scene.
+4. Writes `data/scenes.txt` (`SRC|id|MM:SS|Title` lines that `server.js` loads), `data/models.txt`
+   (performer names by scene count) and `data/status.json` (the run's own report: counts, per-host
+   notes, errors).
 
-`/` home · `/videos` all scenes (sort LONGEST / A–Z) · `/videos/<slug>` watch page with full player ·
-`/models` + `/models/mandy-muse` · `/categories` + `/categories/<key>` · search box (`/videos?q=`).
+Sources the player can serve: `pt` PornTrex, `fpo` FPO.XXX, `bd` BaddiesOnly, `pz` Pornozmo,
+`wh` WhoresHub, `tv` TopVid, `hp` Hooporn, `hq` HQPorner. `pz`/`wh` are KVS tubes — `server.js`
+reads the `flashvars` mp4 off the page and proxies it with Range; `tv`/`hp` wrap the hooporn player,
+so their iframe is taken off the watch page.
+
+## Server
+
+- `/api/scenes` — catalogue (filters `?q=` and `?cat=`), categories, models.
+- `/api/scene/<slug>` — one scene + similar.
+- `/api/stream/<slug>` — resolves the source's direct mp4 server-side with the right Referer and
+  proxies the bytes with HTTP Range.
+- `/api/embed/<slug>` — the source's embed player, the automatic fallback when a stream fails.
+
+## Site (`public/`, `assets/`)
+
+The FreakMob clone: red promo strip, black header with the logo and Oswald/Poppins/Raleway type,
+featured hero, featured-scenes rail, 4-column card grid with the grey strip turned into a `FREE`
+pill, black JOIN banner, top models, category tiles, perks panel and footer, plus an 18+ gate.
+
+Routes: `/` home · `/videos` all scenes (LONGEST / A–Z, search `?q=`) · `/videos/<slug>` watch page ·
+`/models` + `/models/<slug>` · `/categories` + `/categories/<key>`.
 
 ## Notes
 
-- Every card and the watch page show the runtime; nothing under 30:00 is published.
-- Thumbnails hotlink from the source CDNs (Eporner / cdntrex / TXXX) with a gradient fallback tile when absent.
-- Only free hosts are used (Eporner, PornTrex, TXXX, FPO.XXX, BaddiesOnly, HQPorner); Pornhub and XVideos are not used.
+- Every card and watch page shows the runtime; nothing under 30:00 is published.
+- Thumbnails hotlink from the studio/source CDNs with a gradient fallback tile when absent.
+- Pornhub and XVideos are not used.

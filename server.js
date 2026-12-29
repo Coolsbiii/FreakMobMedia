@@ -65,6 +65,32 @@ const SOURCES = {
     embed: null, // resolved at play time to the mydaddy.cc player hash
     thumb: () => '',
   },
+  // The FreakMob catalogue's own free hosts. pz/wh are KVS tubes (flashvars mp4);
+  // tv/hp wrap the hooporn player, so their embed comes off the watch page.
+  pz: {
+    key: 'pz', name: 'Pornozmo', rank: 6, referer: 'https://www.pornozmo.com/',
+    page: (id) => `https://www.pornozmo.com/embed/${id}`,
+    embed: (id) => `https://www.pornozmo.com/embed/${id}`,
+    thumb: (id) => `https://www.pornozmo.com/images/thumb/${id}.webp`,
+  },
+  wh: {
+    key: 'wh', name: 'WhoresHub', rank: 7, referer: 'https://www.whoreshub.com/',
+    page: (id) => `https://www.whoreshub.com/videos/${id}/`,
+    embed: (id) => `https://www.whoreshub.com/embed/${id}/`,
+    thumb: (id) => `https://www.whoreshub.com/contents/videos_screenshots/${Math.floor(id / 1000) * 1000}/${id}/300x169/1.jpg`,
+  },
+  tv: {
+    key: 'tv', name: 'TopVid', rank: 8, referer: 'https://topvid.tv/',
+    page: (id) => `https://topvid.tv/${id}`,
+    embed: () => null, // the watch page's hooporn iframe is resolved at play time
+    thumb: () => '',
+  },
+  hp: {
+    key: 'hp', name: 'Hooporn', rank: 9, referer: 'https://hooporn.com/',
+    page: (id) => `https://hooporn.com/watch/${id}`,
+    embed: () => null,
+    thumb: () => '',
+  },
 };
 
 // Keyword rules for the cloned category grid. Order matters only for display.
@@ -92,13 +118,23 @@ const CATEGORY_LABELS = {
   compilation: 'COMPILATIONS',
 };
 
-const MODELS_KNOWN = [
-  'Mandy Muse', 'Payton Preslee', 'Tommy King', 'Jenna Sativa', 'Dee Williams',
-  'Brandi Bae', 'Queen Rogue', 'Dredd', 'Mi Ha Doan', 'Frecklemonade',
-  'Candice Dare', 'Dahlia Sky', 'Jessie Volt', 'Adira Allure', 'Zoey Monroe',
-  'Jack Rippher', 'CurlyRican', 'Valentina Jewels', 'Prince Yahshua', 'Molly Jane',
-  'Kendra Sinclaire', 'Layla Price', 'Mike Adriano', 'Vince Karter', 'Scott Nails',
-];
+// Performer names come from the catalog build (data/models.txt, one name per
+// line) so the model grid follows the studio's own credits instead of a list
+// baked in here.
+function loadModelNames() {
+  try {
+    return fs
+      .readFileSync(path.join(ROOT, 'data', 'models.txt'), 'utf8')
+      .split(/\r?\n/)
+      .slice(0, 500)
+      .map((line) => line.split('|')[0].trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+const MODELS_KNOWN = loadModelNames();
 
 function parseDuration(text) {
   const parts = String(text).trim().split(':').map(Number);
@@ -163,7 +199,8 @@ function buildCatalogue() {
     }
     const cats = [];
     for (const [name, re] of CATEGORY_RULES) if (re.test(titleRaw)) cats.push(name);
-    if (!cats.includes('freakmob') && /freakmobmedia|freakmob/i.test(titleRaw)) cats.push('freakmob');
+    if (!cats.includes('freakmob')) cats.push('freakmob'); // every scene here is the studio's
+    const lowerTitle = titleRaw.toLowerCase();
     const scene = {
       id,
       src: source.key,
@@ -172,6 +209,9 @@ function buildCatalogue() {
       title,
       dur,
       cat: cats,
+      studio: 'FreakMob Media',
+      models: MODELS_KNOWN.filter((name) => lowerTitle.includes(name.toLowerCase()))
+        .map((name) => ({ slug: slugify(name), name })),
       thumb: source.thumb(id, fid),
       page: source.page(id),
       embed: source.embed ? source.embed(id) : null,
@@ -190,7 +230,7 @@ function buildCatalogue() {
     s.slug = slug;
     s.url = `/videos/${slug}`;
     s.durText = formatDur(s.dur);
-    s.studio = s.cat.includes('freakmob') ? 'FreakMob Media' : 'HD Archive';
+    if (!s.models.length) s.models = [{ slug: 'freakmob', name: 'FreakMob Media' }];
     delete s._rank;
     bySlug.set(slug, s);
   }
@@ -201,20 +241,15 @@ function buildCatalogue() {
     .sort((a, b) => b.count - a.count);
   const modelCounts = new Map();
   for (const s of scenes) {
-    for (const name of MODELS_KNOWN) {
-      if (name === 'Mandy Muse') continue;
-      if (s.title.toLowerCase().includes(name.toLowerCase())) {
-        modelCounts.set(name, (modelCounts.get(name) || 0) + 1);
-      }
+    for (const model of s.models) {
+      if (model.slug === 'freakmob') continue; // the studio tag is not a performer
+      modelCounts.set(model.name, (modelCounts.get(model.name) || 0) + 1);
     }
   }
-  const models = [
-    { slug: 'mandy-muse', name: 'Mandy Muse', count: scenes.length, lead: true },
-    ...[...modelCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 9)
-      .map(([name, count]) => ({ slug: slugify(name), name, count, lead: false })),
-  ];
+  const models = [...modelCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([name, count]) => ({ slug: slugify(name), name, count, lead: false }));
   return { scenes, bySlug, categories, models };
 }
 
@@ -330,6 +365,11 @@ async function resolveScene(scene) {
       const html = await fetchText(source.page(scene.id), source.referer);
       const m = html.match(/mydaddy\.cc\/video\/([a-f0-9]+)/i);
       if (m) embed = `https://mydaddy.cc/video/${m[1]}/`;
+    } else if (scene.src === 'tv' || scene.src === 'hp') {
+      // wrap-the-player hosts: the hooporn iframe on the watch page is the player
+      const html = await fetchText(source.page(scene.id), source.referer);
+      const m = html.match(/<iframe[^>]+src="([^"]+)"/i);
+      if (m) embed = absolutise(m[1]);
     } else {
       const html = await fetchText(source.page(scene.id), source.referer);
       url = scene.src === 'ep' ? extractEpornerDload(html, scene.id) : extractKvsVideo(html);
@@ -450,7 +490,7 @@ function sceneListView(s) {
   return {
     slug: s.slug, title: s.title, dur: s.dur, durText: s.durText,
     src: s.src, sourceName: s.sourceName, cat: s.cat, studio: s.studio,
-    thumb: s.thumb, page: s.page, url: s.url,
+    models: s.models, thumb: s.thumb, page: s.page, url: s.url,
   };
 }
 
