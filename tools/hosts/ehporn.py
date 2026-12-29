@@ -15,15 +15,36 @@ BASE = SITE + "/studio/freak-mob-media"
 VIDEO_RE = re.compile(r'href="(?:https://www\.ehporn\.com)?(/video/[a-z0-9-]+)"')
 TITLE_RE = re.compile(r"<h3[^>]*>(.*?)</h3>", re.S)
 TAG_RE = re.compile(r"<[^>]+>")
+RANDOM_WINDOWS = 14  # bounded: 14 windows × ~70 cards covers the 229-video studio page
 
 
 def scrape():
     html = net.fetch(BASE)
-    out, seen = [], set()
+    out, seen = _collect(html, set())
+    # The studio page renders ~70 cards at a time; its random window
+    # (?order=random&period=15m) deals a different slice per request, so a
+    # bounded walk of windows fills the rest of the 229-video catalogue.
+    for _ in range(RANDOM_WINDOWS):
+        try:
+            page = net.fetch(BASE + "?order=random&period=15m")
+        except Exception:  # noqa: BLE001 - a refused window just ends the walk
+            break
+        fresh = _collect(page, {entry["page"] for entry in out})
+        if not fresh:
+            break
+        out.extend(fresh)
+    if not out:
+        hrefs = re.findall(r'href="([^"]*video[^"]*)"', html)[:5]
+        raise RuntimeError(f"0 cards; len={len(html)} hrefs={hrefs}")
+    return out
+
+
+def _collect(html, seen):
+    out, known = [], set(seen)
     for path, window in listing.cards(html, VIDEO_RE):
-        if path in seen:
+        if path in known:
             continue
-        seen.add(path)
+        known.add(path)
         out.append({
             "host": "ehporn.com",
             "title": _title(window) or _slug_text(path),
@@ -32,9 +53,6 @@ def scrape():
             "embed": "",
             "direct": False,
         })
-    if not out:
-        hrefs = re.findall(r'href="([^"]*video[^"]*)"', html)[:5]
-        raise RuntimeError(f"0 cards; len={len(html)} hrefs={hrefs}")
     return out
 
 

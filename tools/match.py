@@ -36,13 +36,29 @@ def build(catalog, sources):
 def _best_match(src, catalog, tokens):
     best, best_score = None, 0.0
     src_tokens = set(util.title_tokens(src.get("title", "")))
+    src_lower = (src.get("title") or "").lower()
+    twins = []
     for scene in catalog:
         score = _score(src_tokens, tokens[scene["slug"]])
-        if not _confirmed(score, src.get("dur", 0), scene.get("dur", 0)):
-            continue
-        if score > best_score:
-            best, best_score = scene, score
-    return best
+        if _confirmed(score, src.get("dur", 0), scene.get("dur", 0)):
+            if score > best_score:
+                best, best_score = scene, score
+        elif _dur_twin(src, scene, src_lower):
+            twins.append(scene)
+    if best:
+        return best
+    # A retitled card with no shared words still names its performer: when the
+    # runtime matches to the second and the performer is on it, take the one
+    # catalogue scene that fits — and only when exactly one does.
+    return twins[0] if len(twins) == 1 else None
+
+
+def _dur_twin(src, scene, src_lower):
+    src_dur, scene_dur = src.get("dur", 0), scene.get("dur", 0)
+    if not src_dur or not scene_dur or abs(src_dur - scene_dur) > 2:
+        return False
+    names = [name.lower() for name in scene.get("modelNames", []) if name]
+    return any(name in src_lower for name in names)
 
 
 def _score(a, b):
