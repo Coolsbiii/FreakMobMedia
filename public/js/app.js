@@ -349,9 +349,11 @@
       // bytes; if no frame is decoded in 9 s, swap to the mirror embed.
       watchdog = setTimeout(function () {
         if (video.readyState < 2) fallback(slug);
-      }, 9000);
+      }, 12000);
       var p = video.play();
       if (p && p.catch) p.catch(function () {});
+      var b = $('#play-btn');
+      if (b) b.disabled = true;
     }
 
     video.addEventListener('loadeddata', function () { clearTimeout(watchdog); doneLoading(); });
@@ -363,14 +365,16 @@
     if (btn) btn.addEventListener('click', function () { start(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
   }
 
-  var fallbackBusy = {};
   function fallback(slug) {
-    if (fallbackBusy[slug]) return;
-    fallbackBusy[slug] = true;
     var shell = $('#player-shell');
+    if (!shell || shell.getAttribute('data-fallback') === '1') return;
+    var pb = $('#play-btn');
+    if (pb) pb.disabled = true;
     var loading = $('#player-loading');
     if (loading) loading.textContent = 'OPENING MIRROR PLAYER…';
     fetch('/api/embed/' + encodeURIComponent(slug)).then(function (r) { return r.json(); }).then(function (data) {
+      if (shell.getAttribute('data-fallback') === '1') return;
+      shell.setAttribute('data-fallback', '1');
       if (loading) loading.classList.add('hidden');
       if (data && data.embed) {
         var iframe = document.createElement('iframe');
@@ -381,11 +385,12 @@
         var vid = $('#player');
         if (vid) vid.remove();
         shell.appendChild(iframe);
-        fallbackBusy[slug] = false;
       } else {
         showMirrorLink(shell, data && data.page);
       }
     }).catch(function () {
+      if (shell.getAttribute('data-fallback') === '1') return;
+      shell.setAttribute('data-fallback', '1');
       showMirrorLink(shell, null);
     });
   }
@@ -419,9 +424,10 @@
     var per = 24;
     var page = Math.min(Math.max(1, state.page), Math.max(1, Math.ceil(list.length / per)));
     var slice = list.slice((page - 1) * per, page * per);
+    var portrait = (state.all.filter(function (s) { return s.thumb; })[0] || {}).thumb || '';
     return '<div class="container">' +
       '<div class="model-hero">' +
-        '<div class="model-portrait"><span class="initials">' + esc(initials(model.name)) + '</span></div>' +
+        '<div class="model-portrait" style="' + bgStyle(portrait) + '">' + (portrait ? '' : '<span class="initials">' + esc(initials(model.name)) + '</span>') + '</div>' +
         '<div>' +
           '<div class="model-eyebrow"><span class="red">FREAKMOB</span> MODEL</div>' +
           '<h1 class="model-name-h1">' + esc(model.name) + '</h1>' +
@@ -495,7 +501,7 @@
   }
 
   function setTitle(path) {
-    var base = 'FreakMob Media — Mandy Muse | Every Scene. Full Length. Free.';
+    var base = 'FreakMob Media — Every Scene. Full Length. Free.';
     var title = base;
     if (path.indexOf('/videos/') === 0) {
       var slug = path.slice('/videos/'.length);
