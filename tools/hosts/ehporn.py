@@ -20,7 +20,7 @@ RANDOM_WINDOWS = 14  # bounded: 14 windows × ~70 cards covers the 229-video stu
 
 def scrape():
     html = net.fetch(BASE)
-    out, seen = _collect(html, set())
+    out = _collect(html, set())
     # The studio page renders ~70 cards at a time; its random window
     # (?order=random&period=15m) deals a different slice per request, so a
     # bounded walk of windows fills the rest of the 229-video catalogue.
