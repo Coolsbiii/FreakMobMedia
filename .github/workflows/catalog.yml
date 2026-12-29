@@ -30,9 +30,20 @@ jobs:
       - name: Smoke the server
         run: |
           node --check server.js
-          timeout 5 node server.js > server.log 2>&1 || true
+          killall node 2>/dev/null || true
+          node server.js > server.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/api/scenes -o scenes.json && break; sleep 1; done
           cat server.log
           grep -q "listening" server.log
+          python3 - <<'PY'
+          import json
+          d = json.load(open('scenes.json'))
+          print('count', d['count'], 'total', d['total'], 'categories', len(d['categories']), 'models', len(d['models']))
+          assert d['total'] >= 100, 'catalogue too small to ship'
+          assert all(s['dur'] >= 1800 for s in d['scenes']), 'a scene under 30:00 slipped in'
+          PY
+          curl -fsS -o /dev/null -w "index %{http_code}\n" http://127.0.0.1:8080/
+          kill %1 2>/dev/null || true
       - name: Commit data
         run: |
           git config user.name "catalog-bot"
