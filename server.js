@@ -14,13 +14,37 @@ const HOST = '0.0.0.0';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const ASSETS_DIR = path.join(ROOT, 'assets');
-const SCENES_TXT = path.join(ROOT, 'data', 'scenes.txt');
+// Two catalogues share the site: the Mandy Muse list (mandy-scenes.txt, led by
+// Mandy) and the FreakMob studio catalogue the catalog workflow rewrites on
+// every push (scenes.txt). Both are merged into one catalogue at boot.
+const CATALOGUE_FILES = [
+  { file: path.join(ROOT, 'data', 'mandy-scenes.txt'), lead: 'Mandy Muse' },
+  { file: path.join(ROOT, 'data', 'scenes.txt'), lead: '' },
+];
+const EPFIDS_TXT = path.join(ROOT, 'data', 'epfids.txt');
+
+// Eporner thumbnail + download file ids, scraped from the listing cards.
+// Optional: without it Eporner cards fall back to the gradient title tile.
+function loadEpFids() {
+  const map = new Map();
+  try {
+    const raw = fs.readFileSync(EPFIDS_TXT, 'utf8');
+    for (const line of raw.split(/\r?\n/).slice(0, 2000)) {
+      const [vid, fid] = line.split('|');
+      if (vid && fid && /^\d+$/.test(fid.trim())) map.set(vid.trim(), fid.trim());
+    }
+  } catch (err) {
+    console.warn('[fids] epfids.txt not present:', err.message);
+  }
+  return map;
+}
+const EP_FIDS = loadEpFids();
 
 // Only scenes at or above this length are published: Olivia's rule is
 // full-length only, 30:00 minimum.
 const MIN_SECONDS = 1800;
 const MAX_UPSTREAM_BYTES = 256 * 1024; // watch pages are ~100-200 KB; cap protects memory
-const FETCH_TIMEOUT_MS = 15000;
+const FETCH_TIMEOUT_MS = 8000;
 const RESOLVE_TTL_MS = 5 * 60 * 1000;
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -37,25 +61,25 @@ const SOURCES = {
   },
   pt: {
     key: 'pt', name: 'PornTrex', rank: 1, referer: 'https://www.porntrex.com/',
-    page: (id) => `https://www.porntrex.com/video/${id}/`,
+    page: (id, slug) => `https://www.porntrex.com/video/${id}/${slug || id}/`,
     embed: (id) => `https://www.porntrex.com/embed/${id}`,
     thumb: (id) => `https://ptx.cdntrex.com/contents/videos_screenshots/${Math.floor(id / 1000) * 1000}/${id}/300x168/1.jpg`,
   },
   tx: {
     key: 'tx', name: 'TXXX', rank: 2, referer: 'https://txxx.com/',
-    page: (id) => `https://txxx.com/videos/${id}/`,
+    page: (id, slug) => `https://txxx.com/videos/${id}/${slug || 'v'}/`,
     embed: (id) => `https://txxx.com/embed/${id}/`,
     thumb: (id) => `https://tn.txxx.tube/contents/videos_screenshots/${Math.floor(id / 1000) * 1000}/${id}/preview.jpg`,
   },
   fpo: {
     key: 'fpo', name: 'FPO.XXX', rank: 3, referer: 'https://www.fpo.xxx/',
-    page: (id) => `https://www.fpo.xxx/video/${id}/`,
+    page: (id, slug) => `https://www.fpo.xxx/video/${id}/${slug || 'v'}/`,
     embed: (id) => `https://www.fpo.xxx/embed/${id}`,
     thumb: (id) => `https://www.fpo.xxx/contents/videos_screenshots/${Math.floor(id / 1000) * 1000}/${id}/preview.jpg`,
   },
   bd: {
     key: 'bd', name: 'BaddiesOnly', rank: 4, referer: 'https://baddiesonly.tv/',
-    page: (id) => `https://baddiesonly.tv/videos/${id}/`,
+    page: (id, slug) => `https://baddiesonly.tv/videos/${id}/${slug || 'v'}/`,
     embed: (id) => `https://baddiesonly.tv/embed/${id}`,
     thumb: (id) => `https://baddiesonly.tv/contents/videos_screenshots/${Math.floor(id / 1000) * 1000}/${id}/preview.jpg`,
   },
@@ -134,7 +158,15 @@ function loadModelNames() {
   }
 }
 
-const MODELS_KNOWN = loadModelNames();
+const BUILTIN_MODELS = [
+  'Mandy Muse', 'Payton Preslee', 'Tommy King', 'Jenna Sativa', 'Dee Williams',
+  'Brandi Bae', 'Queen Rogue', 'Dredd', 'Mi Ha Doan', 'Frecklemonade',
+  'Candice Dare', 'Dahlia Sky', 'Jessie Volt', 'Adira Allure', 'Zoey Monroe',
+  'Jack Rippher', 'CurlyRican', 'Valentina Jewels', 'Prince Yahshua', 'Molly Jane',
+  'Kendra Sinclaire', 'Layla Price', 'Mike Adriano', 'Vince Karter', 'Scott Nails',
+];
+const loadedModels = loadModelNames();
+const MODELS_KNOWN = loadedModels.length ? loadedModels : BUILTIN_MODELS;
 
 function parseDuration(text) {
   const parts = String(text).trim().split(':').map(Number);
@@ -170,24 +202,34 @@ function normalizeKey(title) {
 }
 
 function buildCatalogue() {
-  let raw;
-  try {
-    raw = fs.readFileSync(SCENES_TXT, 'utf8');
-  } catch (err) {
-    console.error('[catalogue] scenes.txt missing:', err.message);
-    return { scenes: [], bySlug: new Map(), categories: [], models: [] };
-  }
   const seen = new Map(); // normalized title -> scene (best source wins)
-  const lines = raw.split(/\r?\n/).slice(0, 5000); // bound over external data
-  for (const line of lines) {
+  let loaded = 0;
+  for (const { file, lead } of CATALOGUE_FILES) {
+    let raw;
+    try {
+      raw = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      console.warn(`[catalogue] ${path.basename(file)} missing: ${err.message}`);
+      continue;
+    }
+    loaded += 1;
+    _readCatalogue(raw, lead, seen);
+  }
+  if (!loaded) return { scenes: [], bySlug: new Map(), categories: [], models: [] };
+  const scenes = _finishCatalogue(seen);
+  return scenes;
+}
+
+function _readCatalogue(raw, lead, seen) {
+  for (const line of raw.split(/\r?\n/).slice(0, 5000)) {
     if (!line.trim() || line.startsWith('#')) continue;
     const [src, id, durText, ...rest] = line.split('|');
     const source = SOURCES[src];
     const titleRaw = rest.join('|').trim();
-    if (!source || !id || !durText || !titleRaw) continue;
+    if (!source || src === 'hq' || !id || !durText || !titleRaw) continue;
     const dur = parseDuration(durText);
     if (dur < MIN_SECONDS) continue; // full length only
-    const fid = '';
+    const fid = source.key === 'ep' ? (EP_FIDS.get(id) || '') : '';
     const title = cleanTitle(titleRaw);
     const key = normalizeKey(title);
     if (!key) continue;
@@ -210,14 +252,20 @@ function buildCatalogue() {
       dur,
       cat: cats,
       studio: 'FreakMob Media',
-      models: MODELS_KNOWN.filter((name) => lowerTitle.includes(name.toLowerCase()))
-        .map((name) => ({ slug: slugify(name), name })),
+      models: (lead ? [{ slug: slugify(lead), name: lead }] : []).concat(
+        MODELS_KNOWN.filter((name) => name !== lead && lowerTitle.includes(name.toLowerCase()))
+          .map((name) => ({ slug: slugify(name), name }))
+      ),
+      pageSlug: slugify(titleRaw),
       thumb: source.thumb(id, fid),
-      page: source.page(id),
+      page: source.page(id, slugify(titleRaw)),
       embed: source.embed ? source.embed(id) : null,
     };
     seen.set(key, scene);
   }
+}
+
+function _finishCatalogue(seen) {
   const scenes = [...seen.values()];
   scenes.sort((a, b) => b.dur - a.dur);
   const bySlug = new Map();
@@ -249,7 +297,7 @@ function buildCatalogue() {
   const models = [...modelCounts.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 40)
-    .map(([name, count]) => ({ slug: slugify(name), name, count, lead: false }));
+    .map(([name, count]) => ({ slug: slugify(name), name, count, lead: name === 'Mandy Muse' }));
   return { scenes, bySlug, categories, models };
 }
 
@@ -362,16 +410,16 @@ async function resolveScene(scene) {
   let embed = scene.embed;
   try {
     if (scene.src === 'hq') {
-      const html = await fetchText(source.page(scene.id), source.referer);
+      const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
       const m = html.match(/mydaddy\.cc\/video\/([a-f0-9]+)/i);
       if (m) embed = `https://mydaddy.cc/video/${m[1]}/`;
     } else if (scene.src === 'tv' || scene.src === 'hp') {
       // wrap-the-player hosts: the hooporn iframe on the watch page is the player
-      const html = await fetchText(source.page(scene.id), source.referer);
+      const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
       const m = html.match(/<iframe[^>]+src="([^"]+)"/i);
       if (m) embed = absolutise(m[1]);
     } else {
-      const html = await fetchText(source.page(scene.id), source.referer);
+      const html = await fetchText(source.page(scene.id, scene.pageSlug || slugify(scene.title)), source.referer);
       url = scene.src === 'ep' ? extractEpornerDload(html, scene.id) : extractKvsVideo(html);
     }
   } catch (err) {
@@ -407,8 +455,84 @@ async function followSigned(url, referer, range) {
   return fetch(current, { headers, redirect: 'follow', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 }
 
+// Read-only probe used to debug a source from the phone: tells us exactly which
+// step fails (page fetch, URL extraction, CDN hop) without shell access.
+async function diagnose(scene) {
+  const source = SOURCES[scene.src];
+  const out = { slug: scene.slug, src: scene.src, page: source.page(scene.id, scene.pageSlug || slugify(scene.title)) };
+  try {
+    const t0 = Date.now();
+    const r = await fetch(source.page(scene.id, scene.pageSlug || slugify(scene.title)), {
+      headers: baseHeaders(source.referer),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    const html = await r.text();
+    out.pageStatus = r.status;
+    out.pageLen = html.length;
+    out.pageMs = Date.now() - t0;
+    out.hasFlash = /video_url|video_alt_url/.test(html);
+    out.hasDload = /\/dload\//.test(html);
+    out.title = (html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '';
+    let url = null;
+    if (scene.src === 'ep') url = extractEpornerDload(html, scene.id);
+    else if (scene.src !== 'hq') url = extractKvsVideo(html);
+    out.extracted = url;
+    if (url) {
+      const trace = [];
+      let cur = url;
+      let last = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const t1 = Date.now();
+        const r2 = await fetch(cur, {
+          headers: { 'User-Agent': UA, Referer: source.referer, Accept: '*/*', Range: 'bytes=0-1' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        trace.push({
+          hop, status: r2.status, ms: Date.now() - t1,
+          location: r2.headers.get('location'),
+          type: r2.headers.get('content-type'),
+          range: r2.headers.get('content-range'),
+          len: r2.headers.get('content-length'),
+        });
+        last = r2;
+        if (r2.status >= 300 && r2.status < 400) {
+          const loc = r2.headers.get('location');
+          r2.body && r2.body.cancel().catch(() => {});
+          if (!loc) break;
+          cur = new URL(loc, cur).href;
+          continue;
+        }
+        r2.body && r2.body.cancel().catch(() => {});
+        break;
+      }
+      out.trace = trace;
+      out.finalOk = !!(last && last.ok);
+      // Open-ended range probe: this is the request a <video> makes.
+      const t2 = Date.now();
+      try {
+        const r3 = await fetch(out.trace.length && trace[trace.length - 1].location ? new URL(trace[trace.length - 1].location, url).href : url, {
+          headers: { 'User-Agent': UA, Referer: source.referer, Accept: '*/*', Range: 'bytes=0-' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(8000),
+        });
+        out.openRange = { status: r3.status, ms: Date.now() - t2, type: r3.headers.get('content-type'), range: r3.headers.get('content-range') };
+        r3.body && r3.body.cancel().catch(() => {});
+      } catch (err) {
+        out.openRange = { error: err && err.message ? err.message : String(err), ms: Date.now() - t2 };
+      }
+    }
+  } catch (err) {
+    out.error = err && err.message ? err.message : String(err);
+  }
+  return out;
+}
+
 async function handleStream(req, res, scene, urlObj) {
-  const range = req.headers.range;
+  // A plain GET with no Range still gets bytes=0- so the CDN always answers
+  // with a 206 range response (the no-Range path on some CDNs is flaky).
+  const range = req.headers.range || 'bytes=0-';
   const entry = await resolveScene(scene);
   if (!entry.url) {
     return json(res, 200, {
@@ -431,8 +555,11 @@ async function handleStream(req, res, scene, urlObj) {
     resolveCache.delete(scene.slug);
     return json(res, 502, { ok: false, slug: scene.slug, embed: entry.embed || null, page: scene.page, error: `upstream ${upstream.status}` });
   }
+  // Some CDNs send two content-types joined ("video/mp4, application/octet-stream");
+  // iOS video rejects that, so keep only the first one.
+  const rawType = (upstream.headers.get('content-type') || 'video/mp4').split(',')[0].trim();
   const headers = {
-    'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
+    'Content-Type': rawType === 'application/octet-stream' ? 'video/mp4' : rawType,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store',
   };
@@ -495,6 +622,16 @@ function sceneListView(s) {
 }
 
 const server = http.createServer(async (req, res) => {
+  try {
+    await route(req, res);
+  } catch (err) {
+    console.error(`[http] ${req.method} ${req.url}: ${err && err.stack ? err.stack : err}`);
+    if (!res.headersSent) json(res, 500, { error: 'server error' });
+    else res.end();
+  }
+});
+
+async function route(req, res) {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = decodeURIComponent(urlObj.pathname);
 
@@ -517,11 +654,12 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  const apiScene = pathname.match(/^\/api\/(scene|stream|embed)\/([a-z0-9-]+)$/);
+  const apiScene = pathname.match(/^\/api\/(scene|stream|embed|diag)\/([a-z0-9-]+)$/);
   if (apiScene) {
     const [, kind, slug] = apiScene;
     const scene = catalogue.bySlug.get(slug);
     if (!scene) return json(res, 404, { error: 'scene not found' });
+    if (kind === 'diag') return json(res, 200, await diagnose(scene));
     if (kind === 'scene') {
       const similar = catalogue.scenes
         .filter((s) => s.slug !== scene.slug && s.cat.some((c) => scene.cat.includes(c)))
@@ -545,7 +683,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname !== '/' && serveFile(res, PUBLIC_DIR, pathname.slice(1))) return;
   if (serveFile(res, PUBLIC_DIR, 'index.html')) return;
   json(res, 404, { error: 'not built' });
-});
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`[freakmob] listening on ${HOST}:${PORT}`);

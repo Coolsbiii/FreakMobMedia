@@ -123,9 +123,14 @@
   function homeView() {
     var list = state.all;
     if (!list.length) return '<div class="container section"><p class="note center">Catalogue loading…</p></div>';
-    var hero = list[0];
-    var main = list[1] || hero;
-    var rail = list.slice(1, 9);
+    var heroIdx = list.findIndex(function (s) {
+      return s.thumb && s.dur <= 5400 && !/compilation/i.test(s.title);
+    });
+    if (heroIdx < 0) heroIdx = 0;
+    var hero = list[heroIdx];
+    var rest = list.filter(function (s) { return s !== hero; });
+    var main = rest[0] || hero;
+    var rail = rest.slice(1, 9);
 
     var heroHTML =
       '<section class="hero">' +
@@ -175,7 +180,7 @@
         '</div>' +
       '</div></section>';
 
-    var latest = list.slice(0, 24);
+    var latest = rest.slice(0, 24);
     var latestHTML =
       '<section class="section"><div class="container">' +
         heading('Latest', 'Updates', 'NEW HIGH QUALITY FULL-LENGTH VIDEOS') +
@@ -221,8 +226,10 @@
     '</a>';
   }
 
-  function catCardHTML(c) {
-    var firstWithThumb = state.all.filter(function (s) { return s.cat.indexOf(c.key) !== -1 && s.thumb; })[0];
+  function catCardHTML(c, wide) {
+    var own = state.all.filter(function (s) { return s.cat[0] === c.key && s.thumb; })[0];
+    var any = state.all.filter(function (s) { return s.cat.indexOf(c.key) !== -1 && s.thumb; })[0];
+    var firstWithThumb = own || any;
     return '<a class="cat-card" href="/categories/' + encodeURIComponent(c.key) + '" data-link>' +
       '<div class="cat-img" style="' + bgStyle(firstWithThumb ? firstWithThumb.thumb : '') + '"></div>' +
       '<div class="cat-name">' + esc(c.label) + ' <span class="count">(' + esc(c.count) + ')</span></div>' +
@@ -329,47 +336,31 @@
     var loading = $('#player-loading');
     var slug = shell.getAttribute('data-slug');
     var started = false;
+    var watchdog = null;
+
+    function doneLoading() { loading.classList.add('hidden'); }
 
     function start() {
       if (started) return;
       started = true;
       loading.classList.remove('hidden');
       video.src = video.getAttribute('data-src');
+      // Some sources answer the stream route with a descriptor instead of
+      // bytes; if no frame is decoded in 9 s, swap to the mirror embed.
+      watchdog = setTimeout(function () {
+        if (video.readyState < 2) fallback(slug);
+      }, 9000);
       var p = video.play();
       if (p && p.catch) p.catch(function () {});
     }
 
-    function doneLoading() {
-      loading.classList.add('hidden');
-    }
-
-    video.addEventListener('loadeddata', doneLoading);
-    video.addEventListener('playing', doneLoading);
-    video.addEventListener('canplay', doneLoading);
-    video.addEventListener('error', function () { fallback(slug); });
+    video.addEventListener('loadeddata', function () { clearTimeout(watchdog); doneLoading(); });
+    video.addEventListener('playing', function () { clearTimeout(watchdog); doneLoading(); });
+    video.addEventListener('canplay', function () { clearTimeout(watchdog); doneLoading(); });
+    video.addEventListener('error', function () { clearTimeout(watchdog); fallback(slug); });
 
     var btn = $('#play-btn');
     if (btn) btn.addEventListener('click', function () { start(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
-
-    if ('IntersectionObserver' in window) {
-      // Mobile browsers refuse to load huge mp4 without a gesture: only fetch
-      // metadata once the player is on screen, then wait for play.
-      var io = new IntersectionObserver(function (entries) {
-        entries.forEach(function (e) {
-          if (e.isIntersecting) {
-            io.disconnect();
-            if (!started) {
-              started = true;
-              video.src = video.getAttribute('data-src');
-              setTimeout(function () { if (!video.readyState) loading.classList.add('hidden'); }, 12000);
-            }
-          }
-        });
-      }, { threshold: 0.2 });
-      io.observe(shell);
-    } else {
-      video.src = video.getAttribute('data-src');
-    }
   }
 
   var fallbackBusy = {};
@@ -459,6 +450,10 @@
 
   function render() {
     var path = decodeURIComponent(location.pathname);
+    if (!state.loaded) {
+      app.innerHTML = '<div class="container section"><p class="note center" style="padding:60px 0">LOADING FULL-LENGTH CATALOGUE…</p></div>';
+      return;
+    }
     var html;
     state.page = state.page || 1;
 
@@ -496,6 +491,29 @@
       });
     }
     markActiveNav(path);
+    setTitle(path);
+  }
+
+  function setTitle(path) {
+    var base = 'FreakMob Media — Mandy Muse | Every Scene. Full Length. Free.';
+    var title = base;
+    if (path.indexOf('/videos/') === 0) {
+      var slug = path.slice('/videos/'.length);
+      var scene = state.all.filter(function (s) { return s.slug === slug; })[0];
+      if (scene) title = scene.title + ' (' + scene.durText + ') — FreakMob Media';
+    } else if (path.indexOf('/models/') === 0) {
+      var m = state.models.filter(function (x) { return x.slug === path.slice('/models/'.length); })[0];
+      if (m) title = m.name + ' — FreakMob Media';
+    } else if (path.indexOf('/categories/') === 0) {
+      title = path.slice('/categories/'.length).toUpperCase() + ' — FreakMob Media';
+    } else if (path.indexOf('/videos') === 0) {
+      title = 'All Videos — FreakMob Media';
+    } else if (path.indexOf('/models') === 0) {
+      title = 'Top Models — FreakMob Media';
+    } else if (path.indexOf('/categories') === 0) {
+      title = 'All Categories — FreakMob Media';
+    }
+    document.title = title;
   }
 
   function markActiveNav(path) {
